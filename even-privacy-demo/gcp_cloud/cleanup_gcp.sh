@@ -10,8 +10,12 @@ if [[ -z "${PROJECT_ID}" ]]; then
   exit 1
 fi
 
-echo ">>> 删除 VM 实例 ${INSTANCE_NAME}..."
-gcloud compute instances delete "${INSTANCE_NAME}" --zone="${ZONE}" --project="${PROJECT_ID}" --quiet || true
+for vm in "${INSTANCE_NAME}" "${INSTANCE_NAME}-1" "${INSTANCE_NAME}-2"; do
+  if gcloud compute instances describe "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
+    echo ">>> 删除 VM 实例 ${vm}..."
+    gcloud compute instances delete "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" --quiet || true
+  fi
+done
 
 echo ">>> 删除防火墙规则 allow-even-privacy-8080..."
 gcloud compute firewall-rules delete allow-even-privacy-8080 --project="${PROJECT_ID}" --quiet || true

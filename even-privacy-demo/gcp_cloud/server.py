@@ -31,10 +31,14 @@ from services.untrusted_db.service import UntrustedCiphertextDB
 TEE_SOCKET_PATH = "/run/container_launcher/teeserver.sock"
 ATTEST_AUDIENCE = os.environ.get("ATTEST_AUDIENCE", "https://even-privacy-demo.local")
 ARCH_MODE = os.environ.get("ARCH_MODE", "single_node")  # single_node (Phase 1 default) or kbs_cluster
+NODE_ID = os.environ.get("NODE_ID") or socket.gethostname()
 DB_BACKEND = os.environ.get("DB_BACKEND", "sqlite")  # deploy_gcp.sh explicitly sets DB_BACKEND=firestore on GCP
 DB_PATH = os.environ.get("DB_PATH", "/tmp/untrusted_memories.sqlite")
 GCP_PROJECT = os.environ.get("GCP_PROJECT") or os.environ.get("GOOGLE_CLOUD_PROJECT") or None
 FIRESTORE_COLLECTION = os.environ.get("FIRESTORE_COLLECTION", "even_untrusted_memories")
+KBS_FIRESTORE_COLLECTION = os.environ.get("KBS_FIRESTORE_COLLECTION", "even_kbs_cluster_keys")
+KMS_KEY_NAME = os.environ.get("KMS_KEY_NAME", "").strip()
+KMS_WIF_AUDIENCE = os.environ.get("KMS_WIF_AUDIENCE", "").strip()
 ENABLE_ADMIN_ENDPOINTS = os.environ.get("ENABLE_ADMIN_ENDPOINTS", "false").lower() == "true"
 KEY_ROTATION_INTERVAL_SEC = int(os.environ.get("KEY_ROTATION_INTERVAL_SEC", "300"))
 KEY_TTL_SEC = int(os.environ.get("KEY_TTL_SEC", "600"))
@@ -105,6 +109,26 @@ def _build_db(backend: str) -> Any:
     raise ValueError(f"Unsupported DB_BACKEND={backend!r} (expected 'firestore' or 'sqlite')")
 
 
+def _build_kbs_manager(arch_mode: str) -> Any:
+    if arch_mode != "kbs_cluster" or not KMS_KEY_NAME or not KMS_WIF_AUDIENCE:
+        return None
+    from gcp_cloud.kms_kbs import (
+        FirestoreClusterKeyStore,
+        GcpAttestedKmsCipher,
+        KbsClusterKeyManager,
+    )
+
+    kms = GcpAttestedKmsCipher(
+        kms_key_name=KMS_KEY_NAME,
+        wif_audience=KMS_WIF_AUDIENCE,
+    )
+    store = FirestoreClusterKeyStore(
+        project_id=GCP_PROJECT,
+        collection_name=KBS_FIRESTORE_COLLECTION,
+    )
+    return KbsClusterKeyManager(kms=kms, store=store)
+
+
 class CloudTeeState:
     def __init__(
         self,
@@ -112,11 +136,15 @@ class CloudTeeState:
         db_backend: str = DB_BACKEND,
         token_fetcher: Callable[[str, List[str]], str] = fetch_gcp_tdx_token,
         db_override: Any = None,
+        node_id: Optional[str] = None,
+        kbs_manager: Any = None,
     ) -> None:
         self._lock = threading.RLock()
         self.arch_mode = arch_mode
+        self.node_id = node_id or NODE_ID
         self.db_backend = db_backend
         self._token_fetcher = token_fetcher
+        self._kbs_manager = kbs_manager if kbs_manager is not None else _build_kbs_manager(arch_mode)
         self._seq = 0
         self._key_ring: Dict[str, bytearray] = {}
         self._active_key_id: str = ""
@@ -139,18 +167,82 @@ class CloudTeeState:
         self._stop_event = threading.Event()
         self._rotator_thread: Optional[threading.Thread] = None
 
-        self.rotate_key(ttl_seconds=KEY_TTL_SEC)
+        if self._kbs_manager is not None:
+            self.sync_cluster_keyring(bootstrap=True, ttl_seconds=KEY_TTL_SEC)
+        else:
+            self.rotate_key(ttl_seconds=KEY_TTL_SEC)
+
+    def _apply_keyring(
+        self,
+        seq: int,
+        active_kid: str,
+        active_pk: bytes,
+        issued_at: int,
+        expires_at: int,
+        new_ring: Dict[str, bytearray],
+    ) -> None:
+        """Replace in-RAM keyring and zeroize any evicted private key buffers."""
+        with self._lock:
+            old_ring = self._key_ring
+            self._seq = seq
+            self._key_ring = new_ring
+            self._active_key_id = active_kid
+            self._active_pk = active_pk
+            self._issued_at = issued_at
+            self._expires_at = expires_at
+            self._cached_cluster_bundle = None
+            self._cached_bundle_key_id = ""
+            for old_kid, buf in old_ring.items():
+                if old_kid not in new_ring or new_ring[old_kid] is not buf:
+                    zeroize(buf)
+                    self.zeroized_secrets_count += 1
+
+    def sync_cluster_keyring(self, bootstrap: bool = False, ttl_seconds: int = KEY_TTL_SEC) -> bool:
+        """Sync (or bootstrap) shared KMS-wrapped SK_cluster keyring into TDX RAM."""
+        if self._kbs_manager is None:
+            return False
+        res = (
+            self._kbs_manager.bootstrap_or_sync(ttl_seconds=ttl_seconds)
+            if bootstrap
+            else self._kbs_manager.sync_from_store()
+        )
+        if res is None:
+            return False
+        seq, active_kid, active_pk, issued_at, expires_at, ring = res
+        self._apply_keyring(seq, active_kid, active_pk, issued_at, expires_at, ring)
+        print(
+            f"[TEE-KBS][{self.node_id}] Synced KMS-attested cluster keyring -> "
+            f"active={active_kid}, ring={list(ring.keys())}",
+            flush=True,
+        )
+        return True
 
     def rotate_key(self, ttl_seconds: int = KEY_TTL_SEC) -> Dict[str, Any]:
         """Generate a new X25519 keypair inside TDX RAM while keeping the previous key in Dual-Key Overlap."""
         with self._lock:
+            old_kid = self._active_key_id or None
+            if self._kbs_manager is not None:
+                seq, new_kid, pk_new, issued_at, expires_at, ring = self._kbs_manager.rotate(
+                    ttl_seconds=ttl_seconds
+                )
+                self._apply_keyring(seq, new_kid, pk_new, issued_at, expires_at, ring)
+                print(
+                    f"[TEE-KBS][{self.node_id}] Rotated KMS-wrapped cluster key -> "
+                    f"active={new_kid}, active_ring={list(self._key_ring.keys())}",
+                    flush=True,
+                )
+                return {
+                    "active_key_id": new_kid,
+                    "previous_key_id": old_kid,
+                    "key_ring_ids": list(self._key_ring.keys()),
+                }
+
             self._seq += 1
             prefix = "kbs-gcp" if self.arch_mode == "kbs_cluster" else "node-gcp"
             new_kid = f"{prefix}-k-{self._seq:02d}"
             sk_new, pk_new = generate_x25519_keypair()
             now = int(time.time())
 
-            old_kid = self._active_key_id or None
             self._key_ring[new_kid] = sk_new
             self._active_key_id = new_kid
             self._active_pk = pk_new
@@ -168,7 +260,7 @@ class CloudTeeState:
                     self.zeroized_secrets_count += 1
 
             print(
-                f"[TEE-KEY] Rotated key -> active={new_kid}, active_ring={list(self._key_ring.keys())}",
+                f"[TEE-KEY][{self.node_id}] Rotated key -> active={new_kid}, active_ring={list(self._key_ring.keys())}",
                 flush=True,
             )
             return {
@@ -277,7 +369,14 @@ class CloudTeeState:
     def snapshot_sk(self, key_id: str) -> Optional[bytearray]:
         with self._lock:
             ref = self._key_ring.get(key_id)
-            return bytearray(ref) if ref is not None else None
+            if ref is not None:
+                return bytearray(ref)
+        # Lazy sync from KMS-backed cluster store in case a peer worker rotated the cluster key
+        if self._kbs_manager is not None and self.sync_cluster_keyring(bootstrap=False):
+            with self._lock:
+                ref = self._key_ring.get(key_id)
+                return bytearray(ref) if ref is not None else None
+        return None
 
     def active_key_ids(self) -> List[str]:
         with self._lock:
@@ -327,7 +426,9 @@ def create_app(
     def health():
         return {
             "status": "ok",
+            "node_id": state.node_id,
             "arch_mode": state.arch_mode,
+            "kms_attested": state._kbs_manager is not None,
             "db_backend": state.db_backend,
             "admin_endpoints_enabled": enable_admin_endpoints,
             "tee_socket_present": os.path.exists(TEE_SOCKET_PATH),
@@ -338,7 +439,9 @@ def create_app(
     def whitelisted_metrics():
         """Whitelisted observability metrics (Section 4.4: strictly metadata, zero user text)."""
         return {
+            "node_id": state.node_id,
             "arch_mode": state.arch_mode,
+            "kms_attested": state._kbs_manager is not None,
             "db_backend": state.db_backend,
             "handled_requests": state.handled_requests,
             "ephemeral_requests": state.ephemeral_requests,
@@ -459,7 +562,7 @@ def create_app(
             return EncryptedVoiceResponse(
                 nonce=r_nonce,
                 ciphertext=r_ct,
-                handled_by_node="gcp-tdx-worker-1",
+                handled_by_node=state.node_id,
                 used_key_id=x_key_id,
             )
         finally:
@@ -515,7 +618,7 @@ def create_app(
             return EncryptedVoiceResponse(
                 nonce=r_nonce,
                 ciphertext=r_ct,
-                handled_by_node="gcp-tdx-worker-1",
+                handled_by_node=state.node_id,
                 used_key_id=x_key_id,
             )
         finally:

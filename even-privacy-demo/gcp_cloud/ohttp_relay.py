@@ -1,32 +1,35 @@
 #!/usr/bin/env python3
 """
-Phase 2: Stateless Third-Party OHTTP Relay (GCP Cloud Run Free Tier Ready).
+Phase 2+3: Stateless Third-Party OHTTP Relay with Multi-Node Round-Robin & Failover
+(GCP Cloud Run Free Tier Ready).
 
 Privacy & Anonymity Guarantees:
   1. Network-Layer Unlinkability:
      - Strips all client-IP and proxy-identifying headers (X-Forwarded-For, X-Real-IP,
        Forwarded, True-Client-IP, X-Cloud-Trace-Context, User-Agent, Cookie, etc.)
-       before forwarding to the upstream Confidential Space Intel TDX VM.
+       before forwarding to upstream Confidential Space Intel TDX VMs.
      - Relay sees: client IP + opaque HPKE ciphertext (cannot decrypt).
      - TDX VM sees: Relay egress IP + HPKE plaintext inside TDX RAM (never sees client IP).
   2. Zero-Trust Plaintext Token Guard:
      - Rejects (HTTP 400) any request carrying plaintext `Authorization` or `X-Account-Token`
        headers so user identity strictly stays inside HPKE ciphertext.
-  3. Strict Route & Header Allowlist:
-     - Only forwards safe privacy-preserving endpoints and headers.
-     - Exposes non-PII counters at GET /relay/metrics (zero IP, zero plaintext).
+  3. Multi-Node Cluster Load Balancing & Automatic Failover (Phase 3):
+     - Supports `UPSTREAM_TDX_URLS` (comma-separated list) or single `UPSTREAM_TDX_URL`.
+     - Distributes traffic round-robin across `kbs_cluster` TDX workers and automatically
+       fails over to healthy peers on connection error or 502/503/504.
 """
 
 from __future__ import annotations
 
 import os
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from typing import Dict, List, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 
-UPSTREAM_TDX_URL = os.environ.get("UPSTREAM_TDX_URL", "").rstrip("/")
+UPSTREAM_TDX_URL = os.environ.get("UPSTREAM_TDX_URL", "").strip()
+UPSTREAM_TDX_URLS = os.environ.get("UPSTREAM_TDX_URLS", "").strip()
 UPSTREAM_TIMEOUT_SEC = float(os.environ.get("UPSTREAM_TIMEOUT_SEC", "25"))
 
 # Headers that identify client IP, trace lineage, or browser/device fingerprints
@@ -58,7 +61,7 @@ FORBIDDEN_PLAINTEXT_AUTH_HEADERS = frozenset(
     }
 )
 
-# Strict allowlist of request headers forwarded to the upstream TDX VM
+# Strict allowlist of request headers forwarded to upstream TDX VMs
 ALLOWED_FORWARD_HEADERS = frozenset(
     {
         "content-type",
@@ -68,6 +71,13 @@ ALLOWED_FORWARD_HEADERS = frozenset(
         "x-target-node-id",
     }
 )
+
+
+def parse_upstream_urls(single_url: str = "", multi_urls: str = "") -> List[str]:
+    raw = multi_urls.strip() or single_url.strip()
+    if not raw:
+        return []
+    return [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
 
 
 def sanitize_outbound_headers(incoming_headers: Dict[str, str]) -> tuple[Dict[str, str], List[str]]:
@@ -99,23 +109,41 @@ def sanitize_outbound_headers(incoming_headers: Dict[str, str]) -> tuple[Dict[st
 class RelayState:
     def __init__(
         self,
-        upstream_url: str,
+        upstream_urls: List[str],
         http_client: Optional[httpx.Client] = None,
+        http_clients: Optional[Dict[str, httpx.Client]] = None,
     ) -> None:
-        self.upstream_url = upstream_url.rstrip("/")
-        self._client = http_client
+        self.upstream_urls = [u.rstrip("/") for u in upstream_urls if u.strip()]
+        self._default_client = http_client
+        self._per_upstream_clients: Dict[str, httpx.Client] = {
+            k.rstrip("/"): v for k, v in (http_clients or {}).items()
+        }
         self._lock = threading.Lock()
+        self._rr_index: int = 0
         self.relayed_attestations: int = 0
         self.relayed_voice_requests: int = 0
         self.relayed_shred_requests: int = 0
         self.stripped_ip_header_events: int = 0
         self.rejected_plaintext_auth_count: int = 0
+        self.failover_events: int = 0
         self.last_forwarded_header_names: List[str] = []
 
-    def get_client(self) -> httpx.Client:
-        if self._client is None:
-            self._client = httpx.Client(timeout=UPSTREAM_TIMEOUT_SEC)
-        return self._client
+    def get_client_for(self, upstream_base: str) -> httpx.Client:
+        if upstream_base in self._per_upstream_clients:
+            return self._per_upstream_clients[upstream_base]
+        if self._default_client is None:
+            self._default_client = httpx.Client(timeout=UPSTREAM_TIMEOUT_SEC)
+        return self._default_client
+
+    def ordered_candidates(self) -> List[str]:
+        """Return upstream URLs starting from the next round-robin slot."""
+        with self._lock:
+            n = len(self.upstream_urls)
+            if n == 0:
+                return []
+            start = self._rr_index % n
+            self._rr_index += 1
+            return self.upstream_urls[start:] + self.upstream_urls[:start]
 
     def record_forward(self, kind: str, forwarded_headers: Dict[str, str], stripped_names: List[str]) -> None:
         with self._lock:
@@ -129,6 +157,10 @@ class RelayState:
                 self.stripped_ip_header_events += 1
             self.last_forwarded_header_names = sorted(k.lower() for k in forwarded_headers.keys())
 
+    def record_failover(self) -> None:
+        with self._lock:
+            self.failover_events += 1
+
     def record_auth_rejection(self) -> None:
         with self._lock:
             self.rejected_plaintext_auth_count += 1
@@ -136,19 +168,19 @@ class RelayState:
 
 def create_relay_app(
     upstream_url: Optional[str] = None,
+    upstream_urls: Optional[List[str]] = None,
     http_client: Optional[httpx.Client] = None,
+    http_clients: Optional[Dict[str, httpx.Client]] = None,
 ) -> FastAPI:
-    resolved_upstream = (upstream_url if upstream_url is not None else UPSTREAM_TDX_URL).rstrip("/")
-    state = RelayState(upstream_url=resolved_upstream, http_client=http_client)
-    application = FastAPI(title="Even Privacy OHTTP Stateless Relay (Cloud Run)")
+    if upstream_urls is not None:
+        resolved = [u.rstrip("/") for u in upstream_urls if u.strip()]
+    elif upstream_url is not None:
+        resolved = parse_upstream_urls(single_url=upstream_url)
+    else:
+        resolved = parse_upstream_urls(single_url=UPSTREAM_TDX_URL, multi_urls=UPSTREAM_TDX_URLS)
 
-    def _require_upstream() -> str:
-        if not state.upstream_url:
-            raise HTTPException(
-                status_code=503,
-                detail="UPSTREAM_TDX_URL is not configured on OHTTP Relay",
-            )
-        return state.upstream_url
+    state = RelayState(upstream_urls=resolved, http_client=http_client, http_clients=http_clients)
+    application = FastAPI(title="Even Privacy OHTTP Stateless Relay (Cloud Run)")
 
     def _forward(
         method: str,
@@ -158,7 +190,13 @@ def create_relay_app(
         body: Optional[bytes] = None,
         params: Optional[Dict[str, str]] = None,
     ) -> Response:
-        base = _require_upstream()
+        candidates = state.ordered_candidates()
+        if not candidates:
+            raise HTTPException(
+                status_code=503,
+                detail="UPSTREAM_TDX_URL / UPSTREAM_TDX_URLS is not configured on OHTTP Relay",
+            )
+
         try:
             fwd_headers, stripped = sanitize_outbound_headers(dict(request.headers))
         except HTTPException:
@@ -166,30 +204,41 @@ def create_relay_app(
             raise
 
         state.record_forward(kind, fwd_headers, stripped)
-        try:
-            resp = state.get_client().request(
-                method=method,
-                url=f"{base}{path}",
-                headers=fwd_headers,
-                params=params,
-                content=body,
-            )
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"Upstream TDX unreachable via Relay: {exc}")
+        last_err: Optional[str] = None
 
-        return Response(
-            content=resp.content,
-            status_code=resp.status_code,
-            media_type=resp.headers.get("content-type", "application/json"),
-            headers={"X-OHTTP-Relay-Stripped-Headers": str(len(stripped))},
-        )
+        for idx, base in enumerate(candidates):
+            if idx > 0:
+                state.record_failover()
+            try:
+                resp = state.get_client_for(base).request(
+                    method=method,
+                    url=f"{base}{path}",
+                    headers=fwd_headers,
+                    params=params,
+                    content=body,
+                )
+                if resp.status_code in (502, 503, 504) and idx + 1 < len(candidates):
+                    last_err = f"HTTP {resp.status_code} from {base}"
+                    continue
+                return Response(
+                    content=resp.content,
+                    status_code=resp.status_code,
+                    media_type=resp.headers.get("content-type", "application/json"),
+                    headers={"X-OHTTP-Relay-Stripped-Headers": str(len(stripped))},
+                )
+            except httpx.HTTPError as exc:
+                last_err = str(exc)
+                continue
+
+        raise HTTPException(status_code=502, detail=f"All upstream TDX workers unreachable via Relay: {last_err}")
 
     @application.get("/relay/health")
     def relay_health():
         return {
             "status": "ok",
             "role": "stateless_ohttp_relay",
-            "upstream_configured": bool(state.upstream_url),
+            "upstream_configured": len(state.upstream_urls) > 0,
+            "upstream_count": len(state.upstream_urls),
         }
 
     @application.get("/relay/metrics")
@@ -197,11 +246,13 @@ def create_relay_app(
         """Non-PII observability counters (strictly zero client IP, zero plaintext)."""
         return {
             "role": "stateless_ohttp_relay",
+            "upstream_count": len(state.upstream_urls),
             "relayed_attestations": state.relayed_attestations,
             "relayed_voice_requests": state.relayed_voice_requests,
             "relayed_shred_requests": state.relayed_shred_requests,
             "stripped_ip_header_events": state.stripped_ip_header_events,
             "rejected_plaintext_auth_count": state.rejected_plaintext_auth_count,
+            "failover_events": state.failover_events,
             "last_forwarded_header_names": state.last_forwarded_header_names,
         }
 

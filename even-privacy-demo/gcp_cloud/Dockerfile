@@ -28,7 +28,7 @@ COPY gcp_cloud /app/gcp_cloud
 # - log_redirect=debugonly: 生产镜像 (confidential-space) 严禁重定向容器 stdout，防日志侧信道泄露
 # - allow_env_override: 仅放行必要的非敏感运行参数
 LABEL "tee.launch_policy.log_redirect"="debugonly"
-LABEL "tee.launch_policy.allow_env_override"="ARCH_MODE,ATTEST_AUDIENCE,DB_BACKEND,GCP_PROJECT,FIRESTORE_COLLECTION,ENABLE_ADMIN_ENDPOINTS,KEY_ROTATION_INTERVAL_SEC"
+LABEL "tee.launch_policy.allow_env_override"="ARCH_MODE,NODE_ID,ATTEST_AUDIENCE,DB_BACKEND,GCP_PROJECT,FIRESTORE_COLLECTION,KBS_FIRESTORE_COLLECTION,KMS_KEY_NAME,KMS_WIF_AUDIENCE,ENABLE_ADMIN_ENDPOINTS,KEY_ROTATION_INTERVAL_SEC"
 
 EXPOSE 8080
 

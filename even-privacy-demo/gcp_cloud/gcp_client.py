@@ -194,7 +194,10 @@ def send_hpke_voice(
         plain_resp = decrypt_response(
             resp_key, enc_resp["nonce"], enc_resp["ciphertext"], aad=b"even-voice-response"
         )
-        return json.loads(plain_resp.decode("utf-8"))
+        parsed = json.loads(plain_resp.decode("utf-8"))
+        parsed["handled_by_node"] = enc_resp.get("handled_by_node")
+        parsed["used_key_id"] = enc_resp.get("used_key_id")
+        return parsed
     finally:
         if mk_user_buf is not None:
             zeroize(mk_user_buf)
@@ -283,7 +286,11 @@ def main():
 
     health = http_json("GET", f"{base_url}/health")
     arch_mode = health.get("arch_mode", "single_node")
-    print(f"[0/7] 远端健康检查: arch_mode={arch_mode}, db_backend={health.get('db_backend')}, admin={health.get('admin_endpoints_enabled')}")
+    print(
+        f"[0/7] 远端健康检查: arch_mode={arch_mode}, node_id={health.get('node_id')}, "
+        f"kms_attested={health.get('kms_attested')}, db_backend={health.get('db_backend')}, "
+        f"admin={health.get('admin_endpoints_enabled')}"
+    )
 
     if args.via_relay:
         relay_h = http_json("GET", f"{base_url}/relay/health")
@@ -354,7 +361,7 @@ def main():
         "今天旧金山天气怎么样？", "gcp_sess_eph", include_memory_key=False
     )
     assert r_eph["memory_mode"] == "ephemeral" and r_eph["memory_id"] is None
-    print(f"      [PASS] 无痕回复: {r_eph['reply']}")
+    print(f"      [PASS] 无痕回复 (node={r_eph.get('handled_by_node')}): {r_eph['reply']}")
 
     print("[4/7] 记忆对话（解封 MK_user 随 HPKE 传入）-> 信封加密写入外部密文 DB...")
     r1 = send_hpke_voice(
@@ -362,7 +369,7 @@ def main():
         "帮我记一下，明天下午三点和产品评审光波导功耗", "gcp_sess_1", include_memory_key=True
     )
     assert r1["memory_id"] is not None
-    print(f"      [PASS] TDX 解密并落盘密文记忆: memory_id={r1['memory_id']} -> {r1['reply']}")
+    print(f"      [PASS] TDX 解密并落盘密文记忆 (node={r1.get('handled_by_node')}, memory_id={r1['memory_id']}): {r1['reply']}")
 
     print("[5/7] 二次记忆对话 -> 验证从外部密文 DB 拉取并临时解封历史记忆...")
     r2 = send_hpke_voice(
@@ -370,7 +377,7 @@ def main():
         "明天下午三点我有什么安排？", "gcp_sess_2", include_memory_key=True
     )
     assert r2["history_count"] >= 1
-    print(f"      [PASS] 融合 {r2['history_count']} 条历史记忆回复: {r2['reply']}")
+    print(f"      [PASS] 融合 {r2['history_count']} 条历史记忆回复 (node={r2.get('handled_by_node')}): {r2['reply']}")
 
     print("[6/7] 密态鉴权 Crypto-shredding：先验证越权用户被 403 拒绝，再由本人执行碎钥...")
     try:
