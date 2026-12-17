@@ -1,0 +1,2 @@
+# Firestore access uses REST API v1 via httpx (already in requirements.txt),
+# avoiding google-cloud-firestore's `proto-plus` top-level `proto` package name collision.

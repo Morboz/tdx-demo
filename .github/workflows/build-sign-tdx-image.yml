@@ -1,0 +1,81 @@
+name: Build and Sign TDX Image (Sigstore / Rekor)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "even-privacy-demo/gcp_cloud/**"
+      - "even-privacy-demo/crypto_core/**"
+      - "even-privacy-demo/proto/**"
+      - "even-privacy-demo/services/**"
+      - "even-privacy-demo/requirements.txt"
+      - ".github/workflows/build-sign-tdx-image.yml"
+
+permissions:
+  contents: read
+  id-token: write  # 必需：用于 GCP WIF 无密钥认证 + Sigstore Fulcio 无密钥 OIDC 签名
+
+env:
+  REGION: us-central1
+  REPO_NAME: tdx-demo-repo
+  IMAGE_NAME: even-privacy-tdx
+
+jobs:
+  build-and-sign:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_BUILD_SA_EMAIL }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ env.REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push linux/amd64 container image
+        id: build
+        run: |
+          IMAGE_BASE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.IMAGE_NAME }}"
+          docker build --platform linux/amd64 \
+            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            -t "${IMAGE_BASE}:latest" \
+            -t "${IMAGE_BASE}:${{ github.sha }}" \
+            even-privacy-demo
+          docker push "${IMAGE_BASE}:latest"
+          docker push "${IMAGE_BASE}:${{ github.sha }}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_BASE}:latest" | awk -F'@' '{print $2}')
+          echo "image_ref=${IMAGE_BASE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless sign & attest image to public Rekor transparency log
+        run: |
+          cat > /tmp/build-predicate.json <<EOF
+          {
+            "builder": "github-actions",
+            "repository": "${{ github.repository }}",
+            "workflow": "${{ github.workflow_ref }}",
+            "commit": "${{ github.sha }}",
+            "run_id": "${{ github.run_id }}"
+          }
+          EOF
+          # 1. Cosign image signature (OCI .sig artifact + Rekor hashedrekord)
+          cosign sign --yes "${{ steps.build.outputs.image_ref }}"
+          # 2. Cosign in-toto DSSE attestation (indexed in public Rekor directly by image_digest)
+          cosign attest --yes \
+            --predicate /tmp/build-predicate.json \
+            --type custom \
+            "${{ steps.build.outputs.image_ref }}"
+          echo "=== Signed & attested in public Rekor ==="
+          echo "IMAGE_REF=${{ steps.build.outputs.image_ref }}"
+          echo "IMAGE_DIGEST=${{ steps.build.outputs.image_digest }}"

@@ -97,9 +97,14 @@ class TufSignedMetadata(BaseModel):
 
 class HpkePlaintextPayload(BaseModel):
     account_token: str
-    mk_user: str  # Base64: 32-byte user master key
+    mk_user: Optional[str] = None  # Base64: 32-byte user master key (omitted for ephemeral/non-memory requests)
     audio_text: str
     session_id: str
+
+
+class HpkeShredPayload(BaseModel):
+    account_token: str
+    memory_id: str
 
 
 class EncryptedVoiceEnvelope(BaseModel):

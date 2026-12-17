@@ -90,18 +90,35 @@ class UntrustedCiphertextDB:
             ).fetchone()
         return UserMemoryRecord(**dict(row)) if row else None
 
-    def shred_memory(self, memory_id: str) -> bool:
+    def shred_memory(self, memory_id: str, expected_user_id_hash: Optional[str] = None) -> bool:
         """
         Crypto-shredding: wipe wrapped_dek and dek_nonce while keeping ciphertext_mem intact
         (simulating that cold backup snapshots still contain ciphertext_mem).
+        If expected_user_id_hash is provided, enforces strict ownership verification.
         """
         with self._lock:
+            if expected_user_id_hash is not None:
+                row = self._conn.execute(
+                    "SELECT user_id_hash FROM user_memories WHERE memory_id = ?",
+                    (memory_id,),
+                ).fetchone()
+                if row is None:
+                    return False
+                if row["user_id_hash"] != expected_user_id_hash:
+                    raise PermissionError("Crypto-shredding denied: memory does not belong to this user")
             cur = self._conn.execute(
                 "UPDATE user_memories SET wrapped_dek = NULL, dek_nonce = NULL WHERE memory_id = ?",
                 (memory_id,),
             )
             self._conn.commit()
             return cur.rowcount > 0
+
+    def dump_raw_records(self, limit: int = 50) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM user_memories ORDER BY created_at ASC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def dump_all_raw_text(self) -> str:
         """Helper for tests to verify zero plaintext exists anywhere in the DB."""
