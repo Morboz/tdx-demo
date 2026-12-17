@@ -289,7 +289,8 @@ def main():
     print(
         f"[0/7] 远端健康检查: arch_mode={arch_mode}, node_id={health.get('node_id')}, "
         f"kms_attested={health.get('kms_attested')}, db_backend={health.get('db_backend')}, "
-        f"admin={health.get('admin_endpoints_enabled')}"
+        f"llm={health.get('llm_backend')}({health.get('model_id')}), "
+        f"gpu_cc={health.get('gpu_cc_mode')}, admin={health.get('admin_endpoints_enabled')}"
     )
 
     if args.via_relay:
@@ -371,13 +372,17 @@ def main():
     assert r1["memory_id"] is not None
     print(f"      [PASS] TDX 解密并落盘密文记忆 (node={r1.get('handled_by_node')}, memory_id={r1['memory_id']}): {r1['reply']}")
 
-    print("[5/7] 二次记忆对话 -> 验证从外部密文 DB 拉取并临时解封历史记忆...")
+    print("[5/7] 二次记忆对话 -> 验证从外部密文 DB 拉取并在 TDX 内执行密态向量 RAG 检索...")
     r2 = send_hpke_voice(
         base_url, key_id, pk_tee_raw, bundle["mode"], glasses, se, ble_key, account_token,
         "明天下午三点我有什么安排？", "gcp_sess_2", include_memory_key=True
     )
     assert r2["history_count"] >= 1
-    print(f"      [PASS] 融合 {r2['history_count']} 条历史记忆回复 (node={r2.get('handled_by_node')}): {r2['reply']}")
+    print(
+        f"      [PASS] 融合 {r2['history_count']} 条历史记忆 (rag_hits={r2.get('rag_hits_count')}, "
+        f"top_score={r2.get('rag_top_score')}, llm={r2.get('llm_backend')}, "
+        f"node={r2.get('handled_by_node')}): {r2['reply']}"
+    )
 
     print("[6/7] 密态鉴权 Crypto-shredding：先验证越权用户被 403 拒绝，再由本人执行碎钥...")
     try:

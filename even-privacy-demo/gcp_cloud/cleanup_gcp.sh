@@ -10,7 +10,7 @@ if [[ -z "${PROJECT_ID}" ]]; then
   exit 1
 fi
 
-for vm in "${INSTANCE_NAME}" "${INSTANCE_NAME}-1" "${INSTANCE_NAME}-2"; do
+for vm in "${INSTANCE_NAME}" "${INSTANCE_NAME}-1" "${INSTANCE_NAME}-2" "even-privacy-gpu-cc-vm"; do
   if gcloud compute instances describe "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     echo ">>> 删除 VM 实例 ${vm}..."
     gcloud compute instances delete "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" --quiet || true

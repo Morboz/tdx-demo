@@ -1,0 +1,38 @@
+# Phase 4 Confidential GPU (NVIDIA H100 80GB CC + Intel TDX) 生产镜像
+# 专用于 GCP a3-highgpu-1g Confidential VM：
+#   - 基于 NVIDIA CUDA 12.4 runtime，编译开启 GGML_CUDA=on 的 llama-cpp-python（适配 H100 sm_90）
+#   - 严禁在镜像内打包任何明文模型权重！权重必须由运行态 TEE 通过 Cloud KMS 硬件证明解封 DEK_model，
+#     从 GCS 流式解密到 /dev/shm 加密内存 tmpfs 中并校验 SHA-256。
+FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONHASHSEED=0 \
+    CUDA_DOCKER_ARCH=90
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.12 python3.12-dev python3-pip build-essential cmake git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY gcp_cloud/requirements.lock /app/gcp_cloud/requirements.lock
+RUN python3.12 -m pip install --no-cache-dir --no-compile --no-deps --require-hashes --only-binary=:all: \
+    -r /app/gcp_cloud/requirements.lock
+
+# 编译带 H100 CUDA 加速的 llama-cpp-python（GGUF 推理全层卸载到 H100 HBM3 加密显存）
+RUN CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=90" \
+    FORCE_CMAKE=1 \
+    python3.12 -m pip install --no-cache-dir llama-cpp-python==0.3.7
+
+COPY proto /app/proto
+COPY crypto_core /app/crypto_core
+COPY services /app/services
+COPY gcp_cloud /app/gcp_cloud
+
+LABEL "tee.launch_policy.log_redirect"="debugonly"
+LABEL "tee.launch_policy.allow_env_override"="ARCH_MODE,NODE_ID,ATTEST_AUDIENCE,DB_BACKEND,GCP_PROJECT,FIRESTORE_COLLECTION,KBS_FIRESTORE_COLLECTION,KMS_KEY_NAME,KMS_WIF_AUDIENCE,ENABLE_ADMIN_ENDPOINTS,KEY_ROTATION_INTERVAL_SEC,LLM_BACKEND,MODEL_MANIFEST_URI,EXPECTED_MODEL_SHA256,RAG_TOP_K,REQUIRE_GPU_CC"
+
+EXPOSE 8080
+
+ENTRYPOINT ["python3.12", "-m", "uvicorn", "gcp_cloud.server:app", "--host", "0.0.0.0", "--port", "8080"]
