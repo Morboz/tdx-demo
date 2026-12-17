@@ -16,4 +16,13 @@ gcloud compute instances delete "${INSTANCE_NAME}" --zone="${ZONE}" --project="$
 echo ">>> 删除防火墙规则 allow-even-privacy-8080..."
 gcloud compute firewall-rules delete allow-even-privacy-8080 --project="${PROJECT_ID}" --quiet || true
 
+if [[ "${DELETE_RELAY:-false}" == "true" ]]; then
+  REGION="${REGION:-us-central1}"
+  RELAY_SERVICE="${RELAY_SERVICE:-even-ohttp-relay}"
+  echo ">>> 删除 Cloud Run OHTTP Relay (${RELAY_SERVICE})..."
+  gcloud run services delete "${RELAY_SERVICE}" --region="${REGION}" --project="${PROJECT_ID}" --quiet || true
+else
+  echo ">>> 提示: Cloud Run OHTTP Relay 默认缩零无闲置费用；如需一并删除请传 DELETE_RELAY=true。"
+fi
+
 echo ">>> 清理完成。"

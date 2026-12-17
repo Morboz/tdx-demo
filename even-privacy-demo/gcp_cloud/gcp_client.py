@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 from typing import Optional
 
 import jwt
@@ -31,6 +32,7 @@ from client_sdk.glasses_sim import EvenG2GlassesSim
 from client_sdk.secure_enclave import PhoneSecureEnclaveSim
 from crypto_core.hpke import decrypt_response, generate_x25519_keypair, hpke_seal, zeroize
 from gcp_cloud.rekor_verify import verify_image_in_public_rekor
+from gcp_cloud.tuf_policy import GcpTdxPolicy, PersistentTufPolicyVerifier, fetch_tuf_bundle
 from proto.schemas import EncryptedVoiceEnvelope, HpkePlaintextPayload, HpkeShredPayload
 
 GCP_ISSUER = "https://confidentialcomputing.googleapis.com"
@@ -66,10 +68,20 @@ def verify_gcp_tdx_attestation(
     verify_rekor: bool = False,
     expected_oidc_issuer: str = "https://token.actions.githubusercontent.com",
     expected_oidc_san_regex: str = r"^https://github\.com/.+",
+    tuf_policy: Optional[GcpTdxPolicy] = None,
 ) -> tuple[str, bytes, dict]:
     token = bundle["gcp_attestation_jwt"]
     tee_key = bundle["tee_key"]
     mode = bundle["mode"]
+
+    # If TUF policy is active, its rules govern debug/rekor/OIDC constraints
+    if tuf_policy is not None:
+        allow_debug = allow_debug or tuf_policy.allow_debug
+        verify_rekor = verify_rekor or tuf_policy.require_rekor
+        if tuf_policy.oidc_issuer:
+            expected_oidc_issuer = tuf_policy.oidc_issuer
+        if tuf_policy.oidc_san_regex:
+            expected_oidc_san_regex = tuf_policy.oidc_san_regex
 
     # 1. Fetch Google Cloud Attestation JWKS & verify RS256 signature + iss/aud/exp
     discovery = http_json("GET", GCP_OIDC_DISCOVERY)
@@ -100,6 +112,10 @@ def verify_gcp_tdx_attestation(
         raise RuntimeError("Fail-Closed: missing container.image_digest in TDX token")
     if expected_digest and actual_digest != expected_digest:
         raise RuntimeError(f"Fail-Closed: image_digest {actual_digest} != {expected_digest}")
+
+    # Layer 1 (TUF) emergency revocation & allowlist enforcement (blocks rollback to revoked images)
+    if tuf_policy is not None:
+        tuf_policy.enforce_digest(actual_digest)
 
     # 3. Verify strong public key binding inside hardware-attested eat_nonce
     pk_tee_raw = base64.b64decode(tee_key["pk_tee"])
@@ -217,9 +233,13 @@ def send_hpke_shred(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="端侧模拟直连真实 GCP Intel TDX 机密空间全链路验证 (Phase 1)")
-    parser.add_argument("--url", required=True, help="GCP TDX VM 地址，例如 http://<VM_IP>:8080")
-    parser.add_argument("--expected-digest", default=None, help="期望的镜像 sha256 digest（默认必填，Fail-Closed）")
+    parser = argparse.ArgumentParser(description="端侧模拟直连真实 GCP Intel TDX 机密空间全链路验证 (Phase 1+2)")
+    parser.add_argument("--url", required=True, help="GCP TDX VM 或 OHTTP Relay 地址，例如 http://<VM_IP>:8080 或 https://<RELAY>.run.app")
+    parser.add_argument("--via-relay", action="store_true", help="目标地址为无状态 OHTTP Relay，追加验证 IP 头剥离与明文 Token 拦截")
+    parser.add_argument("--tuf-repo", default=None, help="TUF 策略仓库路径或 HTTPS URL（启用 Layer 1 2-of-3 防回滚与紧急吊销校验）")
+    parser.add_argument("--tuf-root-keys", default=None, help="固定在端侧的 TUF root_keys.json 路径（默认取 <tuf-repo>/root_keys.json）")
+    parser.add_argument("--tuf-state-file", default=".tuf_client_state.json", help="端侧持久化 TUF 防回滚状态文件路径")
+    parser.add_argument("--expected-digest", default=None, help="期望的镜像 sha256 digest（未使用 --tuf-repo 时默认必填，Fail-Closed）")
     parser.add_argument(
         "--allow-unpinned-digest",
         action="store_true",
@@ -240,14 +260,48 @@ def main():
     )
     args = parser.parse_args()
 
-    if not args.expected_digest and not args.allow_unpinned_digest and not args.verify_rekor:
-        print("[FAIL-CLOSED] 必须传入 --expected-digest 或启用 --verify-rekor（调试可显式传 --allow-unpinned-digest）")
+    if not args.expected_digest and not args.allow_unpinned_digest and not args.verify_rekor and not args.tuf_repo:
+        print("[FAIL-CLOSED] 必须传入 --tuf-repo、--expected-digest 或启用 --verify-rekor（调试可显式传 --allow-unpinned-digest）")
         sys.exit(2)
 
     base_url = args.url.rstrip("/")
+
+    # Optional Layer 1: Persistent TUF Anti-Rollback & Emergency Revocation Policy
+    tuf_policy: Optional[GcpTdxPolicy] = None
+    if args.tuf_repo:
+        root_keys_path = Path(args.tuf_root_keys) if args.tuf_root_keys else Path(args.tuf_repo) / "root_keys.json"
+        verifier = PersistentTufPolicyVerifier.from_root_keys_file(
+            root_keys_path=root_keys_path,
+            state_file=Path(args.tuf_state_file),
+        )
+        tuf_bundle = fetch_tuf_bundle(args.tuf_repo)
+        tuf_policy = verifier.verify_bundle(tuf_bundle)
+        print(
+            f"[TUF-L1] 2-of-3 门限验签 + 防回滚校验通过！policy_version={tuf_policy.policy_version}, "
+            f"allowed={len(tuf_policy.allowed_digests)}, revoked={len(tuf_policy.revoked_digests)}"
+        )
+
     health = http_json("GET", f"{base_url}/health")
     arch_mode = health.get("arch_mode", "single_node")
     print(f"[0/7] 远端健康检查: arch_mode={arch_mode}, db_backend={health.get('db_backend')}, admin={health.get('admin_endpoints_enabled')}")
+
+    if args.via_relay:
+        relay_h = http_json("GET", f"{base_url}/relay/health")
+        assert relay_h.get("role") == "stateless_ohttp_relay", f"Unexpected relay health: {relay_h}"
+        print(f"      [OHTTP-Relay] 检测到无状态 OHTTP Relay (upstream_configured={relay_h.get('upstream_configured')})")
+        # Fault injection: verify Relay rejects plaintext Authorization header before forwarding
+        try:
+            http_json(
+                "POST",
+                f"{base_url}/v1/voice",
+                body={"enc": "AA==", "ciphertext": "AA==", "aad": "test"},
+                headers={"Authorization": "Bearer leaked-plaintext-token", "X-Key-ID": "k0"},
+            )
+            print("      [FAIL] OHTTP Relay 未拦截明文 Authorization 头！")
+            sys.exit(1)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400, f"Expected 400 from Relay, got {exc.code}"
+            print("      [PASS] OHTTP Relay 成功拦截明文 Authorization 头 (HTTP 400)")
 
     ble_key = os.urandom(32)
     glasses = EvenG2GlassesSim(ble_session_key=ble_key)
@@ -256,12 +310,13 @@ def main():
 
     print(f"[1/7] 向 GCP Intel TDX 请求远程证明并执行 Fail-Closed 校验 ({base_url}/v1/attestation)...")
     client_nonce: Optional[bytes] = None
+    extra_headers = {"X-Forwarded-For": "203.0.113.42"} if args.via_relay else None
     if arch_mode == "single_node":
         client_nonce = os.urandom(32)
         nonce_b64 = base64.b64encode(client_nonce).decode("ascii")
-        bundle = http_json("GET", f"{base_url}/v1/attestation?nonce={urllib.parse.quote(nonce_b64)}")
+        bundle = http_json("GET", f"{base_url}/v1/attestation?nonce={urllib.parse.quote(nonce_b64)}", headers=extra_headers)
     else:
-        bundle = http_json("GET", f"{base_url}/v1/attestation")
+        bundle = http_json("GET", f"{base_url}/v1/attestation", headers=extra_headers)
 
     key_id, pk_tee_raw, claims = verify_gcp_tdx_attestation(
         bundle=bundle,
@@ -272,6 +327,7 @@ def main():
         verify_rekor=args.verify_rekor,
         expected_oidc_issuer=args.oidc_issuer,
         expected_oidc_san_regex=args.oidc_san_regex,
+        tuf_policy=tuf_policy,
     )
     print(
         f"      [PASS] 真实 TDX 证明通过！hwmodel={claims['hwmodel']}, dbgstat={claims['dbgstat']}, "
@@ -336,7 +392,12 @@ def main():
     print("[7/7] 检查白名单脱敏观测指标 (/v1/metrics)...")
     metrics = http_json("GET", f"{base_url}/v1/metrics")
     print(f"      [PASS] 白名单指标: {json.dumps(metrics, ensure_ascii=False)}")
-    print("\n=== GCP Intel TDX Phase 1 生产态端云全链路验证全部通过！ ===")
+    if args.via_relay:
+        rm = http_json("GET", f"{base_url}/relay/metrics")
+        assert rm["stripped_ip_header_events"] >= 1
+        assert rm["rejected_plaintext_auth_count"] >= 1
+        print(f"      [PASS] OHTTP Relay 无 PII 指标: {json.dumps(rm, ensure_ascii=False)}")
+    print("\n=== GCP Intel TDX 生产态端云全链路验证全部通过！ ===")
 
 
 if __name__ == "__main__":

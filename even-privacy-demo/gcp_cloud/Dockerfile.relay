@@ -1,0 +1,24 @@
+# Stateless OHTTP Relay container for GCP Cloud Run (scale-to-zero free tier)
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONHASHSEED=0 \
+    PORT=8080
+
+WORKDIR /app
+
+COPY gcp_cloud/requirements.lock /app/gcp_cloud/requirements.lock
+RUN pip install \
+    --no-cache-dir \
+    --no-compile \
+    --no-deps \
+    --require-hashes \
+    --only-binary=:all: \
+    -r /app/gcp_cloud/requirements.lock
+
+COPY gcp_cloud/__init__.py /app/gcp_cloud/__init__.py
+COPY gcp_cloud/ohttp_relay.py /app/gcp_cloud/ohttp_relay.py
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "uvicorn gcp_cloud.ohttp_relay:app --host 0.0.0.0 --port ${PORT:-8080}"]
