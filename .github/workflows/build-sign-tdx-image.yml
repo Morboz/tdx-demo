@@ -1,4 +1,4 @@
-name: Build and Sign TDX Image (Sigstore / Rekor)
+name: Build and Sign TDX Image (Reproducible + Sigstore / Rekor)
 
 on:
   workflow_dispatch:
@@ -28,6 +28,61 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Docker Buildx (BuildKit)
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute deterministic SOURCE_DATE_EPOCH from Git commit
+        id: epoch
+        run: |
+          EPOCH="$(git log -1 --pretty=%ct)"
+          echo "source_date_epoch=${EPOCH}" >> "$GITHUB_OUTPUT"
+          echo "Using SOURCE_DATE_EPOCH=${EPOCH}"
+
+      - name: Verify bit-for-bit reproducible build (2 independent --no-cache builds)
+        id: repro
+        run: |
+          EPOCH="${{ steps.epoch.outputs.source_date_epoch }}"
+
+          echo ">>> [Repro 1/2] First clean OCI build..."
+          docker buildx build \
+            --no-cache \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
+            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            --output "type=oci,dest=/tmp/build1.tar,rewrite-timestamp=true" \
+            --metadata-file /tmp/meta1.json \
+            even-privacy-demo
+
+          sleep 2
+
+          echo ">>> [Repro 2/2] Second independent clean OCI build..."
+          docker buildx build \
+            --no-cache \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
+            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            --output "type=oci,dest=/tmp/build2.tar,rewrite-timestamp=true" \
+            --metadata-file /tmp/meta2.json \
+            even-privacy-demo
+
+          DIGEST_1=$(python3 -c 'import json; print(json.load(open("/tmp/meta1.json"))["containerimage.digest"])')
+          DIGEST_2=$(python3 -c 'import json; print(json.load(open("/tmp/meta2.json"))["containerimage.digest"])')
+          echo "Build 1 OCI digest: ${DIGEST_1}"
+          echo "Build 2 OCI digest: ${DIGEST_2}"
+
+          if [ -z "${DIGEST_1}" ] || [ "${DIGEST_1}" != "${DIGEST_2}" ]; then
+            echo "ERROR: Reproducibility check failed! Digests do not match." >&2
+            exit 1
+          fi
+
+          rm -f /tmp/build1.tar /tmp/build2.tar
+          echo "verified_digest=${DIGEST_1}" >> "$GITHUB_OUTPUT"
+          echo "PASS: Bit-for-bit reproducible OCI digest verified (${DIGEST_1})."
+
       - name: Authenticate to Google Cloud via Workload Identity Federation
         uses: google-github-actions/auth@v2
         with:
@@ -40,18 +95,34 @@ jobs:
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${{ env.REGION }}-docker.pkg.dev" --quiet
 
-      - name: Build and push linux/amd64 container image
+      - name: Push deterministic linux/amd64 container image
         id: build
         run: |
+          EPOCH="${{ steps.epoch.outputs.source_date_epoch }}"
           IMAGE_BASE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.IMAGE_NAME }}"
-          docker build --platform linux/amd64 \
+
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
             -f even-privacy-demo/gcp_cloud/Dockerfile \
             -t "${IMAGE_BASE}:latest" \
             -t "${IMAGE_BASE}:${{ github.sha }}" \
+            --output "type=image,push=true,rewrite-timestamp=true,oci-mediatypes=true" \
+            --metadata-file /tmp/meta-push.json \
             even-privacy-demo
-          docker push "${IMAGE_BASE}:latest"
-          docker push "${IMAGE_BASE}:${{ github.sha }}"
-          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_BASE}:latest" | awk -F'@' '{print $2}')
+
+          DIGEST=$(python3 -c 'import json; print(json.load(open("/tmp/meta-push.json"))["containerimage.digest"])')
+          EXPECTED="${{ steps.repro.outputs.verified_digest }}"
+          echo "Pushed image digest: ${DIGEST}"
+          echo "Verified OCI digest: ${EXPECTED}"
+
+          if [ "${DIGEST}" != "${EXPECTED}" ]; then
+            echo "ERROR: Pushed digest (${DIGEST}) != Verified reproducible digest (${EXPECTED})!" >&2
+            exit 1
+          fi
+
           echo "image_ref=${IMAGE_BASE}@${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "image_digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
@@ -66,7 +137,9 @@ jobs:
             "repository": "${{ github.repository }}",
             "workflow": "${{ github.workflow_ref }}",
             "commit": "${{ github.sha }}",
-            "run_id": "${{ github.run_id }}"
+            "run_id": "${{ github.run_id }}",
+            "source_date_epoch": ${{ steps.epoch.outputs.source_date_epoch }},
+            "reproducible_verified": true
           }
           EOF
           # 1. Cosign image signature (OCI .sig artifact + Rekor hashedrekord)
