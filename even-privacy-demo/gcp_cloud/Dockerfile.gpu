@@ -1,21 +1,20 @@
-# Phase 4 Confidential GPU (NVIDIA H100 80GB CC + Intel TDX) 生产镜像
+# Phase 4 Confidential GPU (NVIDIA H100 80GB CC + Intel TDX) 轻量生产镜像
 # 专用于 GCP a3-highgpu-1g Confidential Space：
-#   - 基于 NVIDIA CUDA 12.4.1，编译开启 GGML_CUDA=on（专攻 H100 sm_90）的 llama-cpp-python
-#   - 按 GCP Confidential Space 官方规范设置 LD_LIBRARY_PATH=/usr/local/nvidia/lib64 与 PATH，
-#     以便容器直接访问 Confidential Space 注入的 NVIDIA CC 驱动库与 nvidia-smi
+#   - 基于精简的 nvidia/cuda:12.4.1-runtime-ubuntu22.04（无需 devel 编译工具链，镜像体积缩小 ~65%）
+#   - 使用官方预编译 CUDA 12.4 wheel（--only-binary=llama-cpp-python，~10 秒装完，支持 H100 sm_90）
+#   - 按 GCP Confidential Space 官方规范设置 LD_LIBRARY_PATH=/usr/local/nvidia/lib64 与 PATH
 #   - 严禁在镜像内打包任何明文模型权重！权重必须由运行态 TEE 通过 Cloud KMS 硬件证明解封 DEK_model，
 #     从 GCS 流式解密到 /dev/shm 加密内存 tmpfs 中并校验 SHA-256。
-FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
+FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONHASHSEED=0 \
-    CUDA_DOCKER_ARCH=90 \
     PATH="/usr/local/nvidia/bin:${PATH}" \
     LD_LIBRARY_PATH="/usr/local/nvidia/lib64:${LD_LIBRARY_PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-dev python3-pip build-essential cmake ninja-build git \
+    python3 python3-pip libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -23,14 +22,11 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN python3 -m pip install --no-cache-dir --no-compile -r /app/requirements.txt
 
-# 编译开启 GGML_CUDA=on（专攻 H100 sm_90，关闭 GGML_NATIVE 保证跨 TDX CPU 兼容）的 llama-cpp-python
-# 构建期在无 GPU 的 CI runner 上链接 CUDA stubs；运行期由 /usr/local/nvidia/lib64 提供真实 H100 CC libcuda.so.1
-RUN ln -sf /usr/local/cuda/lib64/stubs/libcuda.so /usr/local/cuda/lib64/stubs/libcuda.so.1 && \
-    LD_LIBRARY_PATH="/usr/local/cuda/lib64/stubs:${LD_LIBRARY_PATH}" \
-    CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=90 -DGGML_NATIVE=off -DCMAKE_LIBRARY_PATH=/usr/local/cuda/lib64/stubs" \
-    FORCE_CMAKE=1 \
-    python3 -m pip install --no-cache-dir llama-cpp-python==0.3.7 && \
-    rm -f /usr/local/cuda/lib64/stubs/libcuda.so.1
+# 直接安装官方预编译 CUDA 12.4 wheel（严禁回退源码编译，支持 Compute Capability >= 6.0 含 H100 9.0）
+RUN python3 -m pip install --no-cache-dir --no-compile \
+    --only-binary=llama-cpp-python \
+    --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124 \
+    llama-cpp-python
 
 COPY proto /app/proto
 COPY crypto_core /app/crypto_core
