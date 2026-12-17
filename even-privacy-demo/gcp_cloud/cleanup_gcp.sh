@@ -10,10 +10,17 @@ if [[ -z "${PROJECT_ID}" ]]; then
   exit 1
 fi
 
-for vm in "${INSTANCE_NAME}" "${INSTANCE_NAME}-1" "${INSTANCE_NAME}-2" "even-privacy-gpu-cc-vm"; do
+for vm in "${INSTANCE_NAME}" "${INSTANCE_NAME}-1" "${INSTANCE_NAME}-2"; do
   if gcloud compute instances describe "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
-    echo ">>> 删除 VM 实例 ${vm}..."
+    echo ">>> 删除 VM 实例 ${vm} (${ZONE})..."
     gcloud compute instances delete "${vm}" --zone="${ZONE}" --project="${PROJECT_ID}" --quiet || true
+  fi
+done
+
+for gpu_zone in "us-central1-a" "${ZONE}"; do
+  if gcloud compute instances describe "even-privacy-gpu-cc-vm" --zone="${gpu_zone}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
+    echo ">>> 删除 GPU CC VM 实例 even-privacy-gpu-cc-vm (${gpu_zone})..."
+    gcloud compute instances delete "even-privacy-gpu-cc-vm" --zone="${gpu_zone}" --project="${PROJECT_ID}" --quiet || true
   fi
 done
 

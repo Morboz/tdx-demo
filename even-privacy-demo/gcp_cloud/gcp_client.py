@@ -69,6 +69,7 @@ def verify_gcp_tdx_attestation(
     expected_oidc_issuer: str = "https://token.actions.githubusercontent.com",
     expected_oidc_san_regex: str = r"^https://github\.com/.+",
     tuf_policy: Optional[GcpTdxPolicy] = None,
+    require_gpu_cc: bool = False,
 ) -> tuple[str, bytes, dict]:
     token = bundle["gcp_attestation_jwt"]
     tee_key = bundle["tee_key"]
@@ -116,6 +117,17 @@ def verify_gcp_tdx_attestation(
     # Layer 1 (TUF) emergency revocation & allowlist enforcement (blocks rollback to revoked images)
     if tuf_policy is not None:
         tuf_policy.enforce_digest(actual_digest)
+
+    # Optional NVIDIA H100 Confidential Computing hardware attestation inside JWT
+    nvidia_gpu = claims.get("submods", {}).get("nvidia_gpu")
+    if require_gpu_cc:
+        if not isinstance(nvidia_gpu, dict):
+            raise RuntimeError("Fail-Closed: missing submods.nvidia_gpu in GCP attestation JWT")
+        if nvidia_gpu.get("cc_mode") != "ON":
+            raise RuntimeError(f"Fail-Closed: nvidia_gpu.cc_mode={nvidia_gpu.get('cc_mode')} != ON")
+        gpus = nvidia_gpu.get("gpus") or []
+        if not gpus or gpus[0].get("hwmodel") != "GCP_NVIDIA_H100":
+            raise RuntimeError(f"Fail-Closed: nvidia_gpu.gpus={gpus} != GCP_NVIDIA_H100")
 
     # 3. Verify strong public key binding inside hardware-attested eat_nonce
     pk_tee_raw = base64.b64decode(tee_key["pk_tee"])
@@ -250,6 +262,7 @@ def main():
     )
     parser.add_argument("--audience", default="https://even-privacy-demo.local", help="期望的 OIDC aud")
     parser.add_argument("--allow-debug", action="store_true", help="允许 confidential-space-debug 调试镜像")
+    parser.add_argument("--require-gpu-cc", action="store_true", help="强制校验 JWT 中的 NVIDIA H100 GPU CC 硬件证明 (cc_mode=ON, hwmodel=GCP_NVIDIA_H100)")
     parser.add_argument("--verify-rekor", action="store_true", help="启用公共 Sigstore Rekor 透明日志校验")
     parser.add_argument(
         "--oidc-issuer",
@@ -336,11 +349,20 @@ def main():
         expected_oidc_issuer=args.oidc_issuer,
         expected_oidc_san_regex=args.oidc_san_regex,
         tuf_policy=tuf_policy,
+        require_gpu_cc=args.require_gpu_cc,
     )
     print(
         f"      [PASS] 真实 TDX 证明通过！hwmodel={claims['hwmodel']}, dbgstat={claims['dbgstat']}, "
         f"key_id={key_id}, image_digest={claims['submods']['container']['image_digest']}"
     )
+    gpu_claim = claims.get("submods", {}).get("nvidia_gpu")
+    if isinstance(gpu_claim, dict):
+        g0 = (gpu_claim.get("gpus") or [{}])[0]
+        print(
+            f"      [PASS] 真实 GPU CC 硬件证明通过！cc_mode={gpu_claim.get('cc_mode')}, "
+            f"cc_feature={gpu_claim.get('cc_feature')}, gpu_hwmodel={g0.get('hwmodel')}, "
+            f"driver={g0.get('driver_version')}, vbios={g0.get('vbios_version')}"
+        )
     if "_rekor_verified" in claims:
         rv = claims["_rekor_verified"]
         print(f"      [PASS] 公共 Rekor 透明日志校验通过！log_index={rv['log_index']}, SAN={rv['oidc_san_uri']}")

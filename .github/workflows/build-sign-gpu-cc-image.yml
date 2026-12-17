@@ -1,0 +1,80 @@
+name: Build and Sign GPU CC Image (H100 + Sigstore / Rekor)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # 必需：用于 GCP WIF 无密钥认证 + Sigstore Fulcio 无密钥 OIDC 签名
+
+env:
+  REGION: us-central1
+  REPO_NAME: tdx-demo-repo
+  IMAGE_NAME: even-privacy-tdx-gpu
+
+jobs:
+  build-and-sign-gpu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_BUILD_SA_EMAIL }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ env.REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push CUDA H100 CC container image
+        id: build
+        run: |
+          IMAGE_BASE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO_NAME }}/${{ env.IMAGE_NAME }}"
+
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            -f even-privacy-demo/gcp_cloud/Dockerfile.gpu \
+            -t "${IMAGE_BASE}:latest" \
+            -t "${IMAGE_BASE}:${{ github.sha }}" \
+            --output "type=image,push=true,oci-mediatypes=true" \
+            --metadata-file /tmp/meta-gpu.json \
+            even-privacy-demo
+
+          DIGEST=$(python3 -c 'import json; print(json.load(open("/tmp/meta-gpu.json"))["containerimage.digest"])')
+          echo "image_ref=${IMAGE_BASE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image_digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Pushed GPU CC image: ${IMAGE_BASE}@${DIGEST}"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Keyless sign & attest GPU CC image to public Rekor
+        run: |
+          cat > /tmp/build-predicate.json <<EOF
+          {
+            "builder": "github-actions",
+            "target": "gcp-confidential-space-h100-cc",
+            "repository": "${{ github.repository }}",
+            "workflow": "${{ github.workflow_ref }}",
+            "commit": "${{ github.sha }}",
+            "run_id": "${{ github.run_id }}"
+          }
+          EOF
+          cosign sign --yes "${{ steps.build.outputs.image_ref }}"
+          cosign attest --yes \
+            --predicate /tmp/build-predicate.json \
+            --type custom \
+            "${{ steps.build.outputs.image_ref }}"
+          echo "=== Signed & attested GPU CC image in public Rekor ==="
+          echo "IMAGE_REF=${{ steps.build.outputs.image_ref }}"
+          echo "IMAGE_DIGEST=${{ steps.build.outputs.image_digest }}"
