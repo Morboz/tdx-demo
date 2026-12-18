@@ -5,7 +5,7 @@
 ## 目录结构
 
 ```text
-even-privacy-demo/
+tee-privacy-demo/
 ├── proto/schemas.py              # 冻结的数据结构 (AttestationBundle, TUF, HPKE Payload, DB Schema)
 ├── crypto_core/
 │   ├── hpke.py                   # 真实 RFC 9180 HPKE (X25519 + HKDF-SHA256 + AES-256-GCM) + zeroize
@@ -35,7 +35,7 @@ even-privacy-demo/
 ## 快速运行与验收
 
 ```bash
-cd /Users/fudata/work/tdx-demo/even-privacy-demo
+cd /Users/fudata/work/tdx-demo/tee-privacy-demo
 
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt

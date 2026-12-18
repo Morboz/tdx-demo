@@ -48,12 +48,12 @@ jobs:
             --platform linux/amd64 \
             --provenance=false \
             --sbom=false \
-            -f even-privacy-demo/gcp_cloud/Dockerfile.gpu \
+            -f tee-privacy-demo/gcp_cloud/Dockerfile.gpu \
             -t "${IMAGE_BASE}:latest" \
             -t "${IMAGE_BASE}:${{ github.sha }}" \
             --output "type=image,push=true,oci-mediatypes=true" \
             --metadata-file /tmp/meta-gpu.json \
-            even-privacy-demo
+            tee-privacy-demo
 
           DIGEST=$(python3 -c 'import json; print(json.load(open("/tmp/meta-gpu.json"))["containerimage.digest"])')
           echo "image_ref=${IMAGE_BASE}@${DIGEST}" >> "$GITHUB_OUTPUT"

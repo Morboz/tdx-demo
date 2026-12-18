@@ -5,11 +5,11 @@ on:
   push:
     branches: [main]
     paths:
-      - "even-privacy-demo/gcp_cloud/**"
-      - "even-privacy-demo/crypto_core/**"
-      - "even-privacy-demo/proto/**"
-      - "even-privacy-demo/services/**"
-      - "even-privacy-demo/requirements.txt"
+      - "tee-privacy-demo/gcp_cloud/**"
+      - "tee-privacy-demo/crypto_core/**"
+      - "tee-privacy-demo/proto/**"
+      - "tee-privacy-demo/services/**"
+      - "tee-privacy-demo/requirements.txt"
       - ".github/workflows/build-sign-tdx-image.yml"
 
 permissions:
@@ -50,10 +50,10 @@ jobs:
             --provenance=false \
             --sbom=false \
             --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
-            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            -f tee-privacy-demo/gcp_cloud/Dockerfile \
             --output "type=oci,dest=/tmp/build1.tar,rewrite-timestamp=true" \
             --metadata-file /tmp/meta1.json \
-            even-privacy-demo
+            tee-privacy-demo
 
           sleep 2
 
@@ -64,10 +64,10 @@ jobs:
             --provenance=false \
             --sbom=false \
             --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
-            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            -f tee-privacy-demo/gcp_cloud/Dockerfile \
             --output "type=oci,dest=/tmp/build2.tar,rewrite-timestamp=true" \
             --metadata-file /tmp/meta2.json \
-            even-privacy-demo
+            tee-privacy-demo
 
           DIGEST_1=$(python3 -c 'import json; print(json.load(open("/tmp/meta1.json"))["containerimage.digest"])')
           DIGEST_2=$(python3 -c 'import json; print(json.load(open("/tmp/meta2.json"))["containerimage.digest"])')
@@ -106,12 +106,12 @@ jobs:
             --provenance=false \
             --sbom=false \
             --build-arg "SOURCE_DATE_EPOCH=${EPOCH}" \
-            -f even-privacy-demo/gcp_cloud/Dockerfile \
+            -f tee-privacy-demo/gcp_cloud/Dockerfile \
             -t "${IMAGE_BASE}:latest" \
             -t "${IMAGE_BASE}:${{ github.sha }}" \
             --output "type=image,push=true,rewrite-timestamp=true,oci-mediatypes=true" \
             --metadata-file /tmp/meta-push.json \
-            even-privacy-demo
+            tee-privacy-demo
 
           DIGEST=$(python3 -c 'import json; print(json.load(open("/tmp/meta-push.json"))["containerimage.digest"])')
           EXPECTED="${{ steps.repro.outputs.verified_digest }}"
