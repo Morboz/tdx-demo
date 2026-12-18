@@ -47,3 +47,7 @@ pytest -v tests/test_acceptance.py
 ARCH_MODE=single_node python3 demo_cli.py
 ARCH_MODE=kbs_cluster python3 demo_cli.py
 ```
+
+## 架构图
+
+端云全链路隐私计算架构网络拓扑（双端远程证明闭环：端侧前置校验 Fail-Closed + 云端机密计算 + 信任/密钥辅助平面），见 [docs/architecture-topology.svg](docs/architecture-topology.svg)。

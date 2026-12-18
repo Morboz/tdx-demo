@@ -1,0 +1,249 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 780" width="100%" height="100%" font-family="'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <!-- 箭头定义 -->
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284C7"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <!-- 轻微阴影 -->
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- 全局白色/极浅灰背景（防止深色模式下透明变黑） -->
+  <rect x="0" y="0" width="1360" height="780" fill="#F8FAFC" rx="12"/>
+
+  <!-- 顶部标题 -->
+  <text x="680" y="36" text-anchor="middle" font-size="22" font-weight="700" fill="#0F172A">端云全链路隐私计算架构网络拓扑（双端远程证明闭环）</text>
+  <text x="680" y="60" text-anchor="middle" font-size="13" fill="#475569">Edge-to-Cloud Confidential Computing Architecture — Client-Side Pre-Verification &amp; Cloud Key Release</text>
+
+  <!-- ==================== 区域 1：用户端 ==================== -->
+  <rect x="20" y="84" width="264" height="596" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
+  <path d="M 20 94 Q 20 84 30 84 L 274 84 Q 284 84 284 94 L 284 118 L 20 118 Z" fill="#10B981"/>
+  <text x="152" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">1. 用户端（可信起点 / 端侧验证方）</text>
+
+  <!-- 1.1 客户端 App / SDK -->
+  <rect x="34" y="132" width="236" height="136" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="152" y="156" text-anchor="middle" font-size="14" font-weight="700" fill="#065F46">客户端 App / 隐私 SDK</text>
+  <line x1="48" y1="166" x2="256" y2="166" stroke="#D1FAE5" stroke-width="1"/>
+  <text x="46" y="186" font-size="11.5" fill="#1E293B">• 交互前拉取 TEE 证明报告与 PK_tee</text>
+  <text x="46" y="206" font-size="11.5" fill="#1E293B">• 校验通过后：HPKE 加密用户数据</text>
+  <text x="46" y="226" font-size="11.5" fill="#1E293B">• 封装 OHTTP 发送至匿名中继</text>
+  <rect x="46" y="238" width="212" height="20" rx="4" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1"/>
+  <text x="152" y="252" text-anchor="middle" font-size="11" font-weight="600" fill="#B91C1C">校验失败即阻断 (Fail-closed)，不降级</text>
+
+  <!-- 1.2 端侧本地校验引擎 -->
+  <rect x="34" y="298" width="236" height="140" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="152" y="322" text-anchor="middle" font-size="14" font-weight="700" fill="#B45309">端侧本地远程证明校验</text>
+  <line x1="48" y1="332" x2="256" y2="332" stroke="#FEF3C7" stroke-width="1"/>
+  <text x="46" y="352" font-size="11.5" fill="#1E293B">1. 芯片厂商根证书验签 (debug=false)</text>
+  <text x="46" y="372" font-size="11.5" fill="#1E293B">2. 核对 PK_tee 与硬件 report_data 绑定</text>
+  <text x="46" y="392" font-size="11.5" fill="#1E293B">3. 校验透明日志包含证明 (防特供后门)</text>
+  <text x="46" y="412" font-size="11.5" fill="#1E293B">4. 校验 Nonce / 短时效防重放</text>
+
+  <!-- 1.3 端侧安全芯片 -->
+  <rect x="34" y="472" width="236" height="114" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="152" y="496" text-anchor="middle" font-size="14" font-weight="700" fill="#065F46">端侧安全芯片</text>
+  <text x="152" y="514" text-anchor="middle" font-size="11" fill="#475569">(Secure Enclave / StrongBox)</text>
+  <line x1="48" y1="524" x2="256" y2="524" stroke="#D1FAE5" stroke-width="1"/>
+  <text x="46" y="544" font-size="11.5" fill="#1E293B">• 持有用户根密钥 (KEK)，永不上云</text>
+  <text x="46" y="564" font-size="11.5" fill="#1E293B">• 设备证明 / 多设备密钥同步信任根</text>
+
+  <!-- 端侧内部连线 -->
+  <path d="M 152 268 L 152 294" stroke="#D97706" stroke-width="1.8" marker-start="url(#arrow-amber)" marker-end="url(#arrow-amber)"/>
+  <path d="M 110 438 L 110 468" stroke="#059669" stroke-width="1.5" stroke-dasharray="4,3" marker-start="url(#arrow-green)" marker-end="url(#arrow-green)"/>
+  <text x="118" y="458" font-size="10.5" fill="#065F46">根密钥与设备身份</text>
+
+  <!-- ==================== 区域 2：网络与接入层（不可信） ==================== -->
+  <rect x="344" y="84" width="216" height="596" rx="10" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <path d="M 344 94 Q 344 84 354 84 L 550 84 Q 560 84 560 94 L 560 118 L 344 118 Z" fill="#64748B"/>
+  <text x="452" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">2. 网络与接入层（不可信）</text>
+
+  <!-- 2.1 第三方 OHTTP Relay -->
+  <rect x="358" y="218" width="188" height="106" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="452" y="242" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">第三方 OHTTP Relay</text>
+  <text x="452" y="259" text-anchor="middle" font-size="11" fill="#64748B">(独立第三方运营，如 Cloudflare)</text>
+  <line x1="370" y1="269" x2="534" y2="269" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="370" y="288" font-size="11.5" fill="#334155">• 剥离用户真实 IP 与元数据</text>
+  <text x="370" y="308" font-size="11.5" fill="#334155">• 仅见密文，无解密能力</text>
+
+  <!-- 2.2 云端 API 网关 / LB -->
+  <rect x="358" y="378" width="188" height="102" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="452" y="402" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">云端 API 网关 / LB</text>
+  <text x="452" y="419" text-anchor="middle" font-size="11" fill="#64748B">(仅转发密文，不终结加密)</text>
+  <line x1="370" y1="429" x2="534" y2="429" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="370" y="448" font-size="11.5" fill="#334155">• 流量调度 / 限流 / 防 DDoS</text>
+  <text x="370" y="468" font-size="11.5" fill="#334155">• 加密载荷直透传至 TEE</text>
+
+  <!-- 不可信区域警示标签 -->
+  <rect x="366" y="516" width="172" height="52" rx="6" fill="#E2E8F0" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="452" y="538" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">全管道盲转发</text>
+  <text x="452" y="556" text-anchor="middle" font-size="11" fill="#64748B">看不到明文 / 无法关联身份</text>
+
+  <!-- ==================== 区域 3：云端机密计算节点 ==================== -->
+  <rect x="610" y="84" width="324" height="596" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+  <path d="M 610 94 Q 610 84 620 84 L 924 84 Q 934 84 934 94 L 934 118 L 610 118 Z" fill="#1D4ED8"/>
+  <text x="772" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">3. 云端机密计算节点（可信边界）</text>
+
+  <!-- 不可信宿主机外框 -->
+  <rect x="622" y="128" width="300" height="486" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="772" y="146" text-anchor="middle" font-size="11.5" font-weight="600" fill="#475569">不可信宿主机 (Untrusted Host / Hypervisor)</text>
+
+  <!-- TEE 可信执行环境内框 -->
+  <rect x="634" y="156" width="276" height="444" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="2.5"/>
+  <text x="772" y="176" text-anchor="middle" font-size="13" font-weight="700" fill="#1E3A8A">可信执行环境（TEE 隔离区）</text>
+  <text x="772" y="193" text-anchor="middle" font-size="10.5" font-weight="600" fill="#1D4ED8">唯一明文区 | 无 SSH | 全内存不落盘</text>
+
+  <!-- 3.1 CPU TEE -->
+  <rect x="646" y="204" width="252" height="148" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="772" y="226" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E40AF">CPU TEE (TDX / SEV-SNP)</text>
+  <line x1="658" y1="235" x2="886" y2="235" stroke="#DBEAFE" stroke-width="1"/>
+  <text x="658" y="254" font-size="11.5" fill="#1E293B">• 交付入口：不可变底座 + OCI 容器</text>
+  <text x="658" y="274" font-size="11.5" fill="#1E293B">• 链式度量：MRTD (底座) + RTMR (容器)</text>
+  <text x="658" y="294" font-size="11.5" fill="#1E293B">• 生成硬件 Quote（绑定临时公钥 PK_tee）</text>
+  <text x="658" y="314" font-size="11.5" fill="#1E293B">• 解密请求 / 业务编排 / 记忆信封加解密</text>
+  <text x="658" y="334" font-size="11.5" fill="#1E293B">• 请求结束即覆写销毁明文内存</text>
+
+  <!-- CPU TEE <-> 机密 GPU 连线 -->
+  <path d="M 772 352 L 772 404" stroke="#0284C7" stroke-width="2.2" marker-start="url(#arrow-blue)" marker-end="url(#arrow-blue)"/>
+  <rect x="688" y="366" width="168" height="22" rx="4" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="772" y="381" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">加密 PCIe (Bounce Buffer)</text>
+
+  <!-- 3.2 机密 GPU -->
+  <rect x="646" y="408" width="252" height="132" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="772" y="430" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1E40AF">机密 GPU (H100 / H200 CC)</text>
+  <line x1="658" y1="439" x2="886" y2="439" stroke="#DBEAFE" stroke-width="1"/>
+  <text x="658" y="458" font-size="11.5" fill="#1E293B">• 联合硬件远程证明 (NVIDIA CC Quote)</text>
+  <text x="658" y="478" font-size="11.5" fill="#1E293B">• 模型权重与用户明文在加密显存推理</text>
+  <text x="658" y="498" font-size="11.5" fill="#1E293B">• CUDA Graphs 降低跨边界同步税</text>
+  <text x="658" y="518" font-size="11.5" fill="#1E293B">• 推理结果加密回传至 CPU TEE</text>
+
+  <!-- TEE 底部状态徽章 -->
+  <rect x="656" y="556" width="232" height="28" rx="14" fill="#1E40AF"/>
+  <text x="772" y="574" text-anchor="middle" font-size="11.5" font-weight="600" fill="#FFFFFF">✓ 实时音视频用完即毁 · 绝不落盘</text>
+
+  <!-- ==================== 区域 4：信任、密钥与辅助平面 ==================== -->
+  <rect x="1034" y="84" width="306" height="596" rx="10" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.5"/>
+  <path d="M 1034 94 Q 1034 84 1044 84 L 1330 84 Q 1340 84 1340 94 L 1340 118 L 1034 118 Z" fill="#6D28D9"/>
+  <text x="1187" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">4. 信任、密钥与辅助平面</text>
+
+  <!-- 4.1 远程证明服务 -->
+  <rect x="1048" y="130" width="278" height="86" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1187" y="152" text-anchor="middle" font-size="13.5" font-weight="700" fill="#5B21B6">远程证明服务 (Verifier)</text>
+  <text x="1060" y="174" font-size="11.5" fill="#1E293B">• 验芯片证书链、TCB 版本与防重放</text>
+  <text x="1060" y="194" font-size="11.5" fill="#1E293B">• 签发短时效 Attestation Token (JWT)</text>
+
+  <!-- 4.2 第三方 KMS / 托管 HSM -->
+  <rect x="1048" y="234" width="278" height="94" rx="8" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1187" y="256" text-anchor="middle" font-size="13.5" font-weight="700" fill="#991B1B">第三方 KMS / 托管 HSM</text>
+  <text x="1060" y="278" font-size="11.5" fill="#1E293B">• 策略鉴权 (Fail-closed)，放行模型/系统密钥</text>
+  <text x="1060" y="298" font-size="11.5" fill="#1E293B">• 硬件不可导出 / 跨云职责分离</text>
+  <text x="1060" y="316" font-size="11" font-weight="600" fill="#B91C1C">※ 不持有用户端根密钥 (KEK)</text>
+
+  <!-- 4.3 密文存储 -->
+  <rect x="1048" y="346" width="278" height="90" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1187" y="368" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">密文存储（个人长期记忆）</text>
+  <text x="1060" y="390" font-size="11.5" fill="#1E293B">• 应用层信封加密（DEK 加密，用户 KEK 封 DEK）</text>
+  <text x="1060" y="410" font-size="11.5" fill="#1E293B">• 销毁密钥实现加密销毁 (Crypto-shredding)</text>
+
+  <!-- 4.4 脱敏监控与日志 -->
+  <rect x="1048" y="454" width="278" height="86" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1187" y="476" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155">脱敏监控与日志</text>
+  <text x="1060" y="498" font-size="11.5" fill="#1E293B">• 白名单过滤：仅 QPS / 延迟 / 标准错误码</text>
+  <text x="1060" y="518" font-size="11.5" fill="#1E293B">• 严禁任何用户文本或 Payload 流出 TEE</text>
+
+  <!-- 4.5 软件透明日志 -->
+  <rect x="1048" y="558" width="278" height="92" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1187" y="580" text-anchor="middle" font-size="13.5" font-weight="700" fill="#B45309">软件透明日志 (Sigstore / Rekor)</text>
+  <text x="1060" y="602" font-size="11.5" fill="#1E293B">• CI/CD 可复现构建哈希公开登记</text>
+  <text x="1060" y="622" font-size="11.5" fill="#1E293B">• 只可追加不可篡改，供端侧与外部审计</text>
+
+  <!-- ==================== 跨区域核心数据流与控制流 ==================== -->
+
+  <!-- 流 ①a：交互前，客户端从 TEE 拉取证明报告与公钥 (橙色虚线) -->
+  <path d="M 646 226 L 584 226 L 584 168 L 274 168" fill="none" stroke="#D97706" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+  <rect x="352" y="154" width="204" height="26" rx="13" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="454" y="171" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">①a 交互前拉取 Quote + PK_tee</text>
+
+  <!-- 流 ①b：端侧核对软件透明日志 (橙色虚线，走底部走廊无交叉) -->
+  <path d="M 1048 636 L 312 636 L 312 382 L 274 382" fill="none" stroke="#D97706" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+  <rect x="596" y="623" width="286" height="24" rx="12" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="739" y="639" text-anchor="middle" font-size="11.5" font-weight="700" fill="#B45309">①b 核对透明日志包含证明（确认非特供后门）</text>
+
+  <!-- 流 ②：验证通过后，HPKE/OHTTP 加密数据流 (蓝色粗实线) -->
+  <!-- App -> OHTTP Relay -->
+  <path d="M 270 246 L 354 246" fill="none" stroke="#0284C7" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <rect x="284" y="218" width="58" height="22" rx="4" fill="#E0F2FE"/>
+  <text x="313" y="233" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0369A1">② 密文</text>
+
+  <!-- OHTTP Relay -> API GW -->
+  <path d="M 452 324 L 452 374" fill="none" stroke="#0284C7" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <rect x="394" y="338" width="116" height="22" rx="4" fill="#E0F2FE"/>
+  <text x="452" y="353" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0369A1">剥离 IP / 盲转发</text>
+
+  <!-- API GW -> CPU TEE (双向返回加密推理结果) -->
+  <path d="M 546 428 L 584 428 L 584 300 L 642 300" fill="none" stroke="#0284C7" stroke-width="2.5" marker-start="url(#arrow-blue)" marker-end="url(#arrow-blue)"/>
+  <rect x="546" y="346" width="76" height="36" rx="5" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1"/>
+  <text x="584" y="362" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0369A1">密文透传</text>
+  <text x="584" y="376" text-anchor="middle" font-size="10" fill="#0284C7">(双向加密)</text>
+
+  <!-- 流 ③a：服务端启动证明 CPU TEE <-> Verifier (紫色虚线) -->
+  <path d="M 898 228 L 960 228 L 960 173 L 1044 173" fill="none" stroke="#7C3AED" stroke-width="2" stroke-dasharray="5,3" marker-start="url(#arrow-purple)" marker-end="url(#arrow-purple)"/>
+  <rect x="936" y="144" width="94" height="34" rx="5" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1"/>
+  <text x="983" y="159" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6D28D9">③a 启动证明</text>
+  <text x="983" y="173" text-anchor="middle" font-size="10" fill="#7C3AED">Quote ↔ JWT</text>
+
+  <!-- 流 ③b：KMS / HSM -> CPU TEE 密钥释放 (红色实线) -->
+  <path d="M 1048 281 L 902 281" fill="none" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arrow-red)"/>
+  <rect x="936" y="252" width="96" height="34" rx="5" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1"/>
+  <text x="984" y="267" text-anchor="middle" font-size="10.5" font-weight="700" fill="#B91C1C">③b 密钥释放</text>
+  <text x="984" y="281" text-anchor="middle" font-size="10" fill="#DC2626">Fail-closed</text>
+
+  <!-- 流 ④a：CPU TEE <-> 密文存储 (深灰实线) -->
+  <path d="M 898 320 L 968 320 L 968 391 L 1044 391" fill="none" stroke="#475569" stroke-width="1.8" marker-start="url(#arrow-slate)" marker-end="url(#arrow-slate)"/>
+  <rect x="942" y="378" width="84" height="22" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="984" y="393" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">④ 密文读写</text>
+
+  <!-- 流 ④b：CPU TEE -> 脱敏监控 (深灰虚线) -->
+  <path d="M 898 338 L 950 338 L 950 497 L 1044 497" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-slate)"/>
+  <rect x="942" y="484" width="84" height="22" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="984" y="499" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">④ 脱敏指标</text>
+
+  <!-- ==================== 底部图例 ==================== -->
+  <rect x="20" y="700" width="1320" height="60" rx="8" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- 图例 1 -->
+  <line x1="44" y1="730" x2="84" y2="730" stroke="#D97706" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrow-amber)"/>
+  <text x="94" y="734" font-size="12" font-weight="600" fill="#1E293B">① 端侧前置证明与透明日志校验（验证通过才发数据）</text>
+
+  <!-- 图例 2 -->
+  <line x1="428" y1="730" x2="468" y2="730" stroke="#0284C7" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
+  <text x="478" y="734" font-size="12" font-weight="600" fill="#1E293B">② HPKE / OHTTP 端到端加密业务流</text>
+
+  <!-- 图例 3 -->
+  <line x1="726" y1="730" x2="766" y2="730" stroke="#7C3AED" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#arrow-purple)"/>
+  <text x="776" y="734" font-size="12" font-weight="600" fill="#1E293B">③a 服务端启动远程证明</text>
+
+  <!-- 图例 4 -->
+  <line x1="946" y1="730" x2="986" y2="730" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arrow-red)"/>
+  <text x="996" y="734" font-size="12" font-weight="600" fill="#1E293B">③b KMS 策略放钥 (Fail-closed)</text>
+
+  <!-- 图例 5 -->
+  <line x1="1192" y1="730" x2="1226" y2="730" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+  <text x="1234" y="734" font-size="12" font-weight="600" fill="#1E293B">④ 存储/观测</text>
+</svg>
